@@ -13,7 +13,7 @@ const manifest = JSON.parse(
 );
 
 (async () => {
-  console.log('Launching Chromium for 1920x1080 real-time WebGL2 recording...');
+  console.log('Launching Chromium for 1920x934 1:1 pixel-aligned WebGL2 recording...');
   const browser = await chromium.launch({
     headless: true,
     args: [
@@ -26,10 +26,10 @@ const manifest = JSON.parse(
   });
 
   const context = await browser.newContext({
-    viewport: { width: 1920, height: 1080 },
+    viewport: { width: 1920, height: 934 },
     recordVideo: {
       dir: RAW_DIR,
-      size: { width: 1920, height: 1080 }
+      size: { width: 1920, height: 934 }
     }
   });
 
@@ -71,51 +71,13 @@ const manifest = JSON.parse(
     // Ensure Pack 01 is freshly loaded on the counter with pre-warmed texture
     await app.selectBoosterPack('wall-street-alpha', true);
 
-    // Inject showcase CSS:
-    // 1. Lift .stage-bottom-hud slightly so the bottom closed-caption pill never overlaps action buttons or pulled card pills
-    // 2. Smooth camera zoom transitions on .shop-main and .modal-card-dialog
-    // 3. Opaque high-contrast bottom closed-caption pill + brass pointer cursor
+    // Inject brass pointer cursor (zero zoom scaling on UI; 1:1 integer pixel alignment)
     const style = document.createElement('style');
     style.textContent = `
-      .shop-main, .modal-card-dialog {
-        transform-origin: 50% 44%;
-        transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-      .stage-bottom-hud {
-        bottom: 90px !important;
-      }
-      #shop-toast {
-        bottom: 96px !important;
-      }
-      #audit-caption-wrap {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 16px;
-        display: flex;
-        justify-content: center;
-        pointer-events: none;
-        z-index: 999990;
-      }
-      #audit-caption-pill {
-        max-width: 1280px;
-        padding: 11px 28px;
-        background: rgba(8, 12, 11, 0.94);
-        border: 1.5px solid rgba(212, 175, 55, 0.55);
-        border-radius: 14px;
-        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.88);
-        color: #faf5ea;
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-        font-size: 21px;
-        font-weight: 600;
-        line-height: 1.35;
-        letter-spacing: 0.01em;
-        text-align: center;
-      }
       #audit-cursor {
         position: fixed;
         left: 960px;
-        top: 540px;
+        top: 467px;
         width: 26px;
         height: 26px;
         margin-left: -13px;
@@ -148,14 +110,6 @@ const manifest = JSON.parse(
     `;
     document.head.appendChild(style);
 
-    const capWrap = document.createElement('div');
-    capWrap.id = 'audit-caption-wrap';
-    const capPill = document.createElement('div');
-    capPill.id = 'audit-caption-pill';
-    capPill.textContent = scenesData.scenes[0].narration;
-    capWrap.appendChild(capPill);
-    document.body.appendChild(capWrap);
-
     const cursor = document.createElement('div');
     cursor.id = 'audit-cursor';
     document.body.appendChild(cursor);
@@ -167,7 +121,7 @@ const manifest = JSON.parse(
   await page.waitForTimeout(800);
 
   console.log(
-    `Starting 16-scene choreography (${manifest.total_duration}s)...`
+    `Starting 16-scene 1:1 pixel-aligned choreography (${manifest.total_duration}s)...`
   );
 
   await page.evaluate(async () => {
@@ -176,11 +130,9 @@ const manifest = JSON.parse(
     const totalDur = scenesData.total_duration;
     const app = window.SUPERCHARGE_APP;
     const stage = app.getThreeStage();
-    const shopMain = document.querySelector('.shop-main');
-    const modalDialog = document.querySelector('.modal-card-dialog');
-    const capPill = document.getElementById('audit-caption-pill');
     const cursor = document.getElementById('audit-cursor');
     const curtain = document.getElementById('warmup-curtain');
+    const Y_SCALE = 934 / 1080;
 
     // Remove the magenta warmup curtain: Frame 0 of our film starts NOW!
     if (curtain) curtain.remove();
@@ -195,7 +147,9 @@ const manifest = JSON.parse(
       fn();
     };
 
-    const movePointer = (x, y) => {
+    let lastHoveredDomCard = null;
+    const movePointer = (x, rawY) => {
+      const y = Math.round(rawY * Y_SCALE);
       cursor.style.left = `${x}px`;
       cursor.style.top = `${y}px`;
       window.dispatchEvent(
@@ -218,17 +172,22 @@ const manifest = JSON.parse(
           })
         );
       }
-    };
-
-    const setCameraZoom = (scale, originX = 50, originY = 44, zoomModal = false) => {
-      if (shopMain) {
-        shopMain.style.transformOrigin = `${originX}% ${originY}%`;
-        shopMain.style.transform = !zoomModal && scale !== 1 ? `scale(${scale})` : 'scale(1)';
+      // Also trigger 3D perspective tilt on DOM collector cards in Display Cases, Binder & Deck
+      const hitEl = document.elementFromPoint(x, y);
+      const domCard = hitEl ? hitEl.closest('.holo-card-dom') : null;
+      if (lastHoveredDomCard && lastHoveredDomCard !== domCard) {
+        lastHoveredDomCard.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
       }
-      if (modalDialog) {
-        modalDialog.style.transformOrigin = '50% 48%';
-        modalDialog.style.transform = zoomModal && scale !== 1 ? `scale(${scale})` : 'scale(1)';
+      if (domCard) {
+        domCard.dispatchEvent(
+          new MouseEvent('mousemove', {
+            clientX: x,
+            clientY: y,
+            bubbles: true
+          })
+        );
       }
+      lastHoveredDomCard = domCard;
     };
 
     await new Promise(resolve => {
@@ -250,22 +209,16 @@ const manifest = JSON.parse(
         );
         const localT = elapsed - sc.start_time;
 
-        if (capPill.textContent !== sc.narration) {
-          capPill.textContent = sc.narration;
-        }
-
         switch (sc.id) {
           case 's01': {
-            // 1.0x wide establishing shot: floating Wall Street & Alpha pack tilting in light
-            setCameraZoom(1.0, 50, 45);
+            // 1:1 wide establishing shot: floating Wall Street & Alpha pack tilting in light
             const px = 960 + Math.sin(localT * 1.35) * 190;
             const py = 450 + Math.cos(localT * 0.95) * 125;
             movePointer(px, py);
             break;
           }
           case 's02': {
-            // 1.0x wide: inspect left dispenser briefly, then trace top foil crimp seam (SEAM 0% -> 84%)
-            setCameraZoom(1.0, 50, 45);
+            // 1:1 wide: inspect left dispenser briefly, then trace top foil crimp seam (SEAM 0% -> 84%)
             if (u < 0.35) {
               const du = u / 0.35;
               movePointer(165, 210 + du * 280);
@@ -284,8 +237,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's03': {
-            // 1.0x wide: complete seam slice at localT=1.15s -> rip pack & fan out 5 holographic cards
-            setCameraZoom(1.0, 50, 46);
+            // 1:1 wide: complete seam slice at localT=1.15s -> rip pack & fan out 5 holographic cards
             if (localT < 1.15) {
               const p = localT / 1.15;
               movePointer(980 + p * 140, 268);
@@ -302,8 +254,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's04': {
-            // 1.16x gentle medium framing on the 5-card 3D holographic fan
-            setCameraZoom(1.16, 50, 44);
+            // 1:1 wide: sweep across the 5-card 3D holographic fan and elevate each card in sequence
             const cardIdx = Math.min(4, Math.floor(u * 5));
             const cardXs = [580, 770, 960, 1150, 1340];
             const targetX = cardXs[cardIdx] + Math.sin(localT * 4.2) * 38;
@@ -318,8 +269,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's05': {
-            // 1.0x wide: click Finance Core Engine -> open 3D Holographic Card Inspector Modal
-            setCameraZoom(1.0, 50, 48);
+            // 1:1 wide: click Finance Core Engine -> open 3D Holographic Card Inspector Modal
             if (localT < 0.85) {
               movePointer(580, 465);
             } else {
@@ -333,8 +283,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's06': {
-            // 1.12x gentle medium on modal: flip card front->back at 1.2s, hold back through midpoint, flip back->front at 6.4s, close at end
-            setCameraZoom(1.12, 50, 50, true);
+            // 1:1 wide on modal: flip card front->back at 1.2s, hold back through midpoint, flip back->front at 6.4s, close at end
             if (localT >= 1.2) {
               once('s06_flip_back', () => {
                 document.getElementById('modal-btn-flip')?.click();
@@ -354,15 +303,13 @@ const manifest = JSON.parse(
               movePointer(1040 + Math.sin(localT * 2.0) * 90, 725);
             } else {
               once('s06_close_modal', () => {
-                setCameraZoom(1.0, 50, 45, false);
                 app.closeCardInspector();
               });
             }
             break;
           }
           case 's07': {
-            // 1.0x wide: Pack 02 Auteur & 3D Studio Pack -> select & rip at localT=1.25s
-            setCameraZoom(1.0, 50, 46);
+            // 1:1 wide: Pack 02 Auteur & 3D Studio Pack -> select & rip at localT=1.25s
             once('s07_select', () => {
               app.closeCardInspector();
               app.selectBoosterPack('auteur-3d-studio', true);
@@ -385,8 +332,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's08': {
-            // 1.0x wide: Pack 03 Design Craft & Web Atelier Pack -> select & rip at localT=1.25s
-            setCameraZoom(1.0, 50, 46);
+            // 1:1 wide: Pack 03 Design Craft & Web Atelier Pack -> select & rip at localT=1.25s
             once('s08_select', () => {
               app.selectBoosterPack('design-craft-atelier', true);
             });
@@ -408,8 +354,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's09': {
-            // 1.0x wide: Pack 04 Systems, Silicon & Red-Team Pack -> select & rip at localT=1.25s
-            setCameraZoom(1.0, 50, 46);
+            // 1:1 wide: Pack 04 Systems, Silicon & Red-Team Pack -> select & rip at localT=1.25s
             once('s09_select', () => {
               app.selectBoosterPack('systems-silicon-redteam', true);
             });
@@ -431,8 +376,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's10': {
-            // 1.0x wide: Pack 05 Deal Desk, Legal & Enterprise GTM Pack -> select & rip at localT=1.25s
-            setCameraZoom(1.0, 50, 46);
+            // 1:1 wide: Pack 05 Deal Desk, Legal & Enterprise GTM Pack -> select & rip at localT=1.25s
             once('s10_select', () => {
               app.selectBoosterPack('deal-desk-legal-gtm', true);
             });
@@ -454,8 +398,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's11': {
-            // 1.0x wide: Room 02 Illuminated Glass Display Cases + smooth cabinet scroll
-            setCameraZoom(1.0, 50, 40);
+            // 1:1 wide: Room 02 Illuminated Glass Display Cases + smooth cabinet scroll + 3D card hover tilt
             once('s11_view', () => {
               app.switchView('cases');
             });
@@ -470,8 +413,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's12': {
-            // 1.15x medium framing on Display Cases rarity filters
-            setCameraZoom(1.15, 50, 26);
+            // 1:1 wide: Display Cases rarity filters + card hover tilt
             const casesScroll = document.querySelector('#view-cases .scroll-view-container');
             if (casesScroll) casesScroll.scrollTop = 0;
             if (localT >= 1.2) {
@@ -490,14 +432,13 @@ const manifest = JSON.parse(
               });
             }
             movePointer(
-              1180 + Math.sin(localT * 1.6) * 220,
-              210 + Math.cos(localT * 1.2) * 140
+              460 + Math.sin(localT * 1.8) * 340,
+              420 + Math.cos(localT * 1.3) * 120
             );
             break;
           }
           case 's13': {
-            // 1.0x wide: Room 03 Complete 72-Card Collector Binder + Unlock All 72 Cards + smooth binder scroll
-            setCameraZoom(1.0, 50, 40);
+            // 1:1 wide: Room 03 Complete 72-Card Collector Binder + Unlock All 72 Cards + smooth binder scroll
             once('s13_view', () => {
               app.switchView('binder');
             });
@@ -518,8 +459,7 @@ const manifest = JSON.parse(
             break;
           }
           case 's14': {
-            // 1.12x medium framing on Binder Search & Type Filters
-            setCameraZoom(1.12, 48, 24);
+            // 1:1 wide: Binder Search & Type Filters + 3D card hover tilt
             const binderScroll = document.querySelector('#view-binder .scroll-view-container');
             if (binderScroll) binderScroll.scrollTop = 0;
             if (localT >= 1.0) {
@@ -553,13 +493,12 @@ const manifest = JSON.parse(
             }
             movePointer(
               520 + Math.sin(localT * 1.8) * 280,
-              240 + Math.cos(localT * 1.4) * 90
+              420 + Math.cos(localT * 1.4) * 110
             );
             break;
           }
           case 's15': {
-            // 1.0x wide: Room 04 Loadout Deck Builder (6 / 6) + curated presets ('studio', 'security', 'wallstreet')
-            setCameraZoom(1.0, 50, 44);
+            // 1:1 wide: Room 04 Loadout Deck Builder (6 / 6) + curated presets ('studio', 'security', 'wallstreet')
             once('s15_view', () => {
               app.switchView('deck');
             });
@@ -580,13 +519,12 @@ const manifest = JSON.parse(
             }
             movePointer(
               640 + Math.sin(localT * 1.7) * 320,
-              360 + Math.cos(localT * 1.3) * 120
+              440 + Math.cos(localT * 1.3) * 120
             );
             break;
           }
           case 's16': {
-            // 1.0x wide: Copy Stack Prompt -> return to 01 Pack Counter with 5-card Wall Street fan for closing shot
-            setCameraZoom(1.0, 50, 45);
+            // 1:1 wide: Copy Stack Prompt -> return to 01 Pack Counter with 5-card Wall Street fan for closing shot
             if (localT >= 1.2) {
               once('s16_copy', () => {
                 document.getElementById('btn-copy-stack-prompt')?.click();
@@ -616,6 +554,6 @@ const manifest = JSON.parse(
   const videoPath = await page.video().path();
   await context.close();
   await browser.close();
-  console.log('Finished recording raw WebM:', videoPath);
+  console.log('Finished recording raw 1920x934 WebM:', videoPath);
   fs.writeFileSync(path.join(VIDEO_DIR, 'latest_raw_webm.txt'), videoPath);
 })();
